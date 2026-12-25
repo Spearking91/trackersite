@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { Phone, CheckCircle, Wallet, Education, Recycle, Shield } from "@boxicons/react";
 import Simplecard from "@/components/simplecard";
-import { supabase } from "@/utils/supabase";
+import { createClient } from "@/utils/supabase/client";
 
 type OutcomeType = "success" | "unsuccessful" | "callback";
 type TabId = "education" | "policy" | "sum-assured" | "cross-selling";
@@ -30,6 +30,15 @@ interface TabConfig {
   id: TabId;
   label: string;
   Icon?: ComponentType<{ className?: string }>;
+}
+
+interface CallDbRow {
+  id: number;
+  tab_id: TabId | null;
+  created_at: string;
+  outcome: OutcomeType;
+  amount: number | string | null;
+  note: string | null;
 }
 
 export interface SerializableKpiItem {
@@ -91,6 +100,15 @@ const formatTime = (date: Date) =>
     second: "2-digit",
   });
 
+const getErrorMessage = (error: unknown, fallback: string) => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return fallback;
+};
+
 const getTodayDateString = () => {
   const now = new Date();
   const y = now.getFullYear();
@@ -104,6 +122,7 @@ export default function CallsDashboard({
 }: {
   initialKpis: SerializableKpiItem[];
 }) {
+  const [supabase] = useState(createClient);
   const [activeTab, setActiveTab] = useState<TabId>("policy");
   const [records, setRecords] = useState<CallRecord[]>([]);
   const [filter, setFilter] = useState<"all" | OutcomeType>("all");
@@ -130,6 +149,15 @@ export default function CallsDashboard({
       setErrorMsg(null);
 
       try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError || !user) {
+          throw new Error("Please sign in before loading session data.");
+        }
+
         const [{ data: sessionData, error: sessionErr }, { data: callsData, error: callsErr }] =
           await Promise.all([
             supabase
@@ -152,7 +180,7 @@ export default function CallsDashboard({
         }
 
         if (callsData) {
-          const mapped: CallRecord[] = callsData.map((row: any) => ({
+          const mapped: CallRecord[] = (callsData as CallDbRow[]).map((row) => ({
             id: String(row.id),
             dbId: row.id,
             tabId: (row.tab_id as TabId) ?? "policy",
@@ -163,15 +191,15 @@ export default function CallsDashboard({
           }));
           setRecords(mapped);
         }
-      } catch (err: any) {
-        setErrorMsg(err?.message ?? "Failed to load data from Supabase.");
+      } catch (err: unknown) {
+        setErrorMsg(getErrorMessage(err, "Failed to load data from Supabase."));
       } finally {
         setSessionLoading(false);
       }
     };
 
     loadTodayData();
-  }, [today]);
+  }, [supabase, today]);
 
   const isClockedIn = session?.status === "active";
   const isCompleted = session?.status === "completed";
@@ -180,6 +208,15 @@ export default function CallsDashboard({
     setSessionBusy(true);
     setErrorMsg(null);
     try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        throw new Error("Please sign in before clocking in.");
+      }
+
       const { data, error } = await supabase
         .from("sessions")
         .insert({
@@ -192,8 +229,8 @@ export default function CallsDashboard({
 
       if (error) throw error;
       setSession(data as DailySession);
-    } catch (err: any) {
-      setErrorMsg(err?.message ?? "Could not start today's session.");
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, "Could not start today's session."));
     } finally {
       setSessionBusy(false);
     }
@@ -204,6 +241,15 @@ export default function CallsDashboard({
     setSessionBusy(true);
     setErrorMsg(null);
     try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        throw new Error("Please sign in before clocking out.");
+      }
+
       const { data, error } = await supabase
         .from("sessions")
         .update({
@@ -216,8 +262,8 @@ export default function CallsDashboard({
 
       if (error) throw error;
       setSession(data as DailySession);
-    } catch (err: any) {
-      setErrorMsg(err?.message ?? "Could not close today's session.");
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, "Could not close today's session."));
     } finally {
       setSessionBusy(false);
     }
@@ -292,6 +338,15 @@ export default function CallsDashboard({
       outcome === "success" ? Math.max(0, parseFloat(amount) || 0) : 0;
 
     try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        throw new Error("Please sign in before recording a call.");
+      }
+
       const { data, error } = await supabase
         .from("calls")
         .insert({
@@ -319,8 +374,8 @@ export default function CallsDashboard({
 
       setRecords((prev) => [newRecord, ...prev]);
       setIsModalOpen(false);
-    } catch (err: any) {
-      setErrorMsg(err?.message ?? "Failed to save call to Supabase.");
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, "Failed to save call to Supabase."));
     } finally {
       setSavingCall(false);
     }
@@ -332,13 +387,29 @@ export default function CallsDashboard({
 
     setErrorMsg(null);
     if (target.dbId) {
-      const { error } = await supabase
-        .from("calls")
-        .delete()
-        .eq("id", target.dbId);
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
 
-      if (error) {
-        setErrorMsg(error.message);
+        if (authError || !user) {
+          throw new Error("Please sign in before deleting a call.");
+        }
+
+        const { error } = await supabase
+          .from("calls")
+          .delete()
+          .eq("id", target.dbId);
+
+        if (error) {
+          setErrorMsg(error.message);
+          return;
+        }
+      } catch (err: unknown) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to delete the call.",
+        );
         return;
       }
     }

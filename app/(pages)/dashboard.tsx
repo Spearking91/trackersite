@@ -15,7 +15,7 @@ import Gaugechart from "@/components/gaugechart";
 import LinegraphProduct from "@/components/linegraphproduct";
 import AiAssistant from "@/components/AiAssistant";
 import { kpis as fallbackKpis } from "../api/sales-ai/data";
-import { supabase } from "@/utils/supabase";
+import { createClient } from "@/utils/supabase/client";
 
 type OutcomeDb = "success" | "callback" | "unsuccessful";
 type TabIdDb = "education" | "policy" | "sum-assured" | "cross-selling";
@@ -100,6 +100,7 @@ function Panel({
 }
 
 export default function Dashboard() {
+  const [supabase] = useState(createClient);
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -118,6 +119,15 @@ export default function Dashboard() {
       const sinceDate = since.toISOString().slice(0, 10);
 
       try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError || !user) {
+          throw new Error("Please sign in before loading dashboard data.");
+        }
+
         const [
           { data: callsData, error: callsError },
           { data: sessionsData, error: sessionsError },
@@ -173,7 +183,7 @@ export default function Dashboard() {
       active = false;
       supabase.removeChannel(channel);
     };
-  }, [daysWindow]);
+  }, [daysWindow, supabase]);
 
   const metrics = useMemo(() => {
     const totalCalls = calls.length;
