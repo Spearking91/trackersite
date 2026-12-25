@@ -809,6 +809,12 @@ const AssistantChatContent = () => {
         router.replace(`/assistant?room=${targetRoomId}`);
       }
 
+      if (!targetRoomId) {
+        setError("Could not determine the call room.");
+        setLoading(false);
+        return;
+      }
+
       const { data: insertedRow, error: insertError } = await supabase
         .from("sales_pitches")
         .insert({
