@@ -1,7 +1,8 @@
-import { kpis } from "@/app/dashboard";
+
+import { kpis } from "@/app/api/sales-ai/data";
 import CallsDashboard from "@/components/CallsDashboard";
 
-const page = () => {
+const sheet = () => {
   const serializableKpis = kpis.map(({ Icon: _Icon, ...rest }) => rest);
 
   return (
@@ -11,4 +12,4 @@ const page = () => {
   );
 };
 
-export default page;
+export default sheet;

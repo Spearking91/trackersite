@@ -1,21 +1,29 @@
 "use client";
 
-import { Phone, CheckCircle, Wallet } from "@boxicons/react"; // or your preferred icons
-import { useMemo, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { Phone, CheckCircle, Wallet, Education, Recycle, Shield } from "@boxicons/react";
 import Simplecard from "@/components/simplecard";
-import { Education, Recycle, Shield } from "@boxicons/react";
+import { supabase } from "@/utils/supabase";
 
 type OutcomeType = "success" | "unsuccessful" | "callback";
-
 type TabId = "education" | "policy" | "sum-assured" | "cross-selling";
 
 interface CallRecord {
   id: string;
+  dbId?: number;
   tabId: TabId;
   time: string;
   outcome: OutcomeType;
   amount: number;
   note?: string;
+}
+
+interface DailySession {
+  id: number;
+  session_date: string;
+  clock_in_at: string;
+  clock_out_at: string | null;
+  status: "active" | "completed";
 }
 
 interface TabConfig {
@@ -83,32 +91,13 @@ const formatTime = (date: Date) =>
     second: "2-digit",
   });
 
-const INITIAL_RECORDS: CallRecord[] = [
-  {
-    id: "seed-1",
-    tabId: "policy",
-    time: "09:14:22 AM",
-    outcome: "success",
-    amount: 450,
-    note: "Updated beneficiary & topped up premium",
-  },
-  {
-    id: "seed-2",
-    tabId: "policy",
-    time: "09:42:10 AM",
-    outcome: "callback",
-    amount: 0,
-    note: "Client asked to call back at 3 PM",
-  },
-  {
-    id: "seed-3",
-    tabId: "education",
-    time: "10:05:44 AM",
-    outcome: "unsuccessful",
-    amount: 0,
-    note: "No answer",
-  },
-];
+const getTodayDateString = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
 
 export default function CallsDashboard({
   initialKpis,
@@ -116,14 +105,123 @@ export default function CallsDashboard({
   initialKpis: SerializableKpiItem[];
 }) {
   const [activeTab, setActiveTab] = useState<TabId>("policy");
-  const [records, setRecords] = useState<CallRecord[]>(INITIAL_RECORDS);
+  const [records, setRecords] = useState<CallRecord[]>([]);
   const [filter, setFilter] = useState<"all" | OutcomeType>("all");
+
+  // Session state
+  const [session, setSession] = useState<DailySession | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Modal state for recording a new call
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [outcome, setOutcome] = useState<OutcomeType>("success");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [savingCall, setSavingCall] = useState(false);
+
+  const today = getTodayDateString();
+
+  // Load today's session & calls from Supabase
+  useEffect(() => {
+    const loadTodayData = async () => {
+      setSessionLoading(true);
+      setErrorMsg(null);
+
+      try {
+        const [{ data: sessionData, error: sessionErr }, { data: callsData, error: callsErr }] =
+          await Promise.all([
+            supabase
+              .from("sessions")
+              .select("*")
+              .eq("session_date", today)
+              .maybeSingle(),
+            supabase
+              .from("calls")
+              .select("*")
+              .eq("date", today)
+              .order("created_at", { ascending: false }),
+          ]);
+
+        if (sessionErr) throw sessionErr;
+        if (callsErr) throw callsErr;
+
+        if (sessionData) {
+          setSession(sessionData as DailySession);
+        }
+
+        if (callsData) {
+          const mapped: CallRecord[] = callsData.map((row: any) => ({
+            id: String(row.id),
+            dbId: row.id,
+            tabId: (row.tab_id as TabId) ?? "policy",
+            time: formatTime(new Date(row.created_at)),
+            outcome: row.outcome as OutcomeType,
+            amount: Number(row.amount ?? 0),
+            note: row.note ?? undefined,
+          }));
+          setRecords(mapped);
+        }
+      } catch (err: any) {
+        setErrorMsg(err?.message ?? "Failed to load data from Supabase.");
+      } finally {
+        setSessionLoading(false);
+      }
+    };
+
+    loadTodayData();
+  }, [today]);
+
+  const isClockedIn = session?.status === "active";
+  const isCompleted = session?.status === "completed";
+
+  const handleClockIn = async () => {
+    setSessionBusy(true);
+    setErrorMsg(null);
+    try {
+      const { data, error } = await supabase
+        .from("sessions")
+        .insert({
+          session_date: today,
+          clock_in_at: new Date().toISOString(),
+          status: "active",
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+      setSession(data as DailySession);
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? "Could not start today's session.");
+    } finally {
+      setSessionBusy(false);
+    }
+  };
+
+  const handleClockOut = async () => {
+    if (!session) return;
+    setSessionBusy(true);
+    setErrorMsg(null);
+    try {
+      const { data, error } = await supabase
+        .from("sessions")
+        .update({
+          clock_out_at: new Date().toISOString(),
+          status: "completed",
+        })
+        .eq("id", session.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+      setSession(data as DailySession);
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? "Could not close today's session.");
+    } finally {
+      setSessionBusy(false);
+    }
+  };
 
   const tabRecords = useMemo(
     () => records.filter((r) => r.tabId === activeTab),
@@ -147,7 +245,6 @@ export default function CallsDashboard({
     );
   }, [tabRecords]);
 
-  // Overall totals to optionally reflect in the top KPI cards
   const overallTotals = useMemo(() => {
     return records.reduce(
       (acc, r) => {
@@ -178,44 +275,162 @@ export default function CallsDashboard({
   }, [initialKpis, overallTotals]);
 
   const handleOpenAddModal = () => {
+    if (!isClockedIn) return;
     setOutcome("success");
     setAmount("");
     setNote("");
     setIsModalOpen(true);
   };
 
-  const handleRecordCall = (e: React.FormEvent) => {
+  const handleRecordCall = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isClockedIn) return;
+
+    setSavingCall(true);
+    setErrorMsg(null);
     const numericAmount =
       outcome === "success" ? Math.max(0, parseFloat(amount) || 0) : 0;
 
-    const newRecord: CallRecord = {
-      id: crypto.randomUUID(),
-      tabId: activeTab,
-      time: formatTime(new Date()),
-      outcome,
-      amount: numericAmount,
-      note: note.trim() || undefined,
-    };
+    try {
+      const { data, error } = await supabase
+        .from("calls")
+        .insert({
+          date: today,
+          outcome,
+          tab_id: activeTab,
+          amount: numericAmount,
+          note: note.trim() || null,
+          session_id: session?.id ?? null,
+        })
+        .select()
+        .single();
 
-    setRecords((prev) => [newRecord, ...prev]);
-    setIsModalOpen(false);
+      if (error) throw error;
+
+      const newRecord: CallRecord = {
+        id: String(data.id),
+        dbId: data.id,
+        tabId: activeTab,
+        time: formatTime(new Date(data.created_at)),
+        outcome,
+        amount: numericAmount,
+        note: note.trim() || undefined,
+      };
+
+      setRecords((prev) => [newRecord, ...prev]);
+      setIsModalOpen(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? "Failed to save call to Supabase.");
+    } finally {
+      setSavingCall(false);
+    }
   };
 
-  const handleDecrementCall = () => {
+  const handleDeleteRow = async (id: string) => {
+    const target = records.find((r) => r.id === id);
+    if (!target) return;
+
+    setErrorMsg(null);
+    if (target.dbId) {
+      const { error } = await supabase
+        .from("calls")
+        .delete()
+        .eq("id", target.dbId);
+
+      if (error) {
+        setErrorMsg(error.message);
+        return;
+      }
+    }
+
+    setRecords((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const handleDecrementCall = async () => {
+    if (!isClockedIn) return;
     const latestForTab = records.find((r) => r.tabId === activeTab);
     if (!latestForTab) return;
-    setRecords((prev) => prev.filter((r) => r.id !== latestForTab.id));
-  };
-
-  const handleDeleteRow = (id: string) => {
-    setRecords((prev) => prev.filter((r) => r.id !== id));
+    await handleDeleteRow(latestForTab.id);
   };
 
   const currentTabConfig = TABS.find((t) => t.id === activeTab)!;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
+      {/* Daily Session Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-base-300 bg-base-100 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-base font-semibold text-base-content">
+              Daily Session — {today}
+            </h1>
+            {sessionLoading ? (
+              <span className="badge badge-ghost badge-sm">Loading...</span>
+            ) : isClockedIn ? (
+              <span className="badge badge-success badge-sm">Active</span>
+            ) : isCompleted ? (
+              <span className="badge badge-neutral badge-sm">Completed</span>
+            ) : (
+              <span className="badge badge-warning badge-sm">Not Started</span>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-base-content/60">
+            {session ? (
+              <>
+                Clocked in at{" "}
+                <span className="font-mono font-medium text-base-content">
+                  {formatTime(new Date(session.clock_in_at))}
+                </span>
+                {session.clock_out_at && (
+                  <>
+                    {" · "}Clocked out at{" "}
+                    <span className="font-mono font-medium text-base-content">
+                      {formatTime(new Date(session.clock_out_at))}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : (
+              "Clock in to start recording today's calls."
+            )}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {!session && !sessionLoading && (
+            <button
+              type="button"
+              onClick={handleClockIn}
+              disabled={sessionBusy}
+              className="btn btn-primary btn-sm px-4"
+            >
+              {sessionBusy ? "Clocking In..." : "Clock In"}
+            </button>
+          )}
+          {isClockedIn && (
+            <button
+              type="button"
+              onClick={handleClockOut}
+              disabled={sessionBusy}
+              className="btn btn-error btn-outline btn-sm px-4"
+            >
+              {sessionBusy ? "Clocking Out..." : "Clock Out"}
+            </button>
+          )}
+          {isCompleted && (
+            <span className="text-xs font-medium text-base-content/55">
+              Session locked for today
+            </span>
+          )}
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div role="alert" className="alert alert-error text-sm">
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {/* Top KPI Grid */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {liveKpis.map((kpi) => (
@@ -224,9 +439,7 @@ export default function CallsDashboard({
       </div>
 
       {/* Tabs Section */}
-      {/* Tabs Section */}
       <div className="w-full">
-        {/* Tab Headers */}
         <div
           role="tablist"
           className="flex flex-wrap gap-1 border-b border-base-300"
@@ -270,7 +483,6 @@ export default function CallsDashboard({
 
         {/* Active Tab Content */}
         <div className="w-full rounded-b-2xl rounded-tr-2xl border border-t-0 border-base-300 bg-base-100 p-5 sm:p-6">
-          {/* Tab Header: Title + Call Counter (+ / -) */}
           <div className="flex flex-col gap-4 border-b border-base-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
               {currentTabConfig.Icon && (
@@ -295,7 +507,6 @@ export default function CallsDashboard({
               </div>
             </div>
 
-            {/* + and - Controls */}
             <div className="flex items-center gap-2">
               <span className="mr-1 text-xs font-medium uppercase tracking-wider text-base-content/50">
                 Calls
@@ -304,7 +515,7 @@ export default function CallsDashboard({
                 <button
                   type="button"
                   onClick={handleDecrementCall}
-                  disabled={tabStats.total === 0}
+                  disabled={!isClockedIn || tabStats.total === 0}
                   className="px-3 py-1.5 text-base font-bold transition hover:bg-base-300/60 disabled:opacity-40"
                   title="Remove latest recorded call"
                   aria-label="Decrease calls"
@@ -317,8 +528,13 @@ export default function CallsDashboard({
                 <button
                   type="button"
                   onClick={handleOpenAddModal}
-                  className="bg-primary px-3 py-1.5 text-base font-bold text-primary-content transition hover:opacity-90"
-                  title="Add and record a new call"
+                  disabled={!isClockedIn}
+                  className="bg-primary px-3 py-1.5 text-base font-bold text-primary-content transition hover:opacity-90 disabled:opacity-40"
+                  title={
+                    isClockedIn
+                      ? "Add and record a new call"
+                      : "Clock in to record calls"
+                  }
                   aria-label="Increase calls"
                 >
                   +
@@ -327,20 +543,13 @@ export default function CallsDashboard({
             </div>
           </div>
 
-          {/* Mini Outcome Summary & Filter Pills */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               {(
                 [
                   { key: "all", label: `All (${tabStats.total})` },
-                  {
-                    key: "success",
-                    label: `Success (${tabStats.success})`,
-                  },
-                  {
-                    key: "callback",
-                    label: `Call Back (${tabStats.callback})`,
-                  },
+                  { key: "success", label: `Success (${tabStats.success})` },
+                  { key: "callback", label: `Call Back (${tabStats.callback})` },
                   {
                     key: "unsuccessful",
                     label: `Unsuccessful (${tabStats.unsuccessful})`,
@@ -363,7 +572,6 @@ export default function CallsDashboard({
             </div>
           </div>
 
-          {/* Recorded Calls Table */}
           <div className="mt-4 overflow-x-auto rounded-xl border border-base-200">
             <table className="table w-full">
               <thead className="bg-base-200/60 text-xs uppercase tracking-wider text-base-content/60">
@@ -386,15 +594,21 @@ export default function CallsDashboard({
                       <span className="font-medium text-base-content">
                         {currentTabConfig.label}
                       </span>
-                      . Click{" "}
-                      <button
-                        type="button"
-                        onClick={handleOpenAddModal}
-                        className="font-semibold text-primary underline"
-                      >
-                        +
-                      </button>{" "}
-                      to record a call.
+                      {isClockedIn ? (
+                        <>
+                          . Click{" "}
+                          <button
+                            type="button"
+                            onClick={handleOpenAddModal}
+                            className="font-semibold text-primary underline"
+                          >
+                            +
+                          </button>{" "}
+                          to record a call.
+                        </>
+                      ) : (
+                        "."
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -428,7 +642,8 @@ export default function CallsDashboard({
                           <button
                             type="button"
                             onClick={() => handleDeleteRow(record.id)}
-                            className="text-xs font-medium text-error hover:underline"
+                            disabled={!isClockedIn}
+                            className="text-xs font-medium text-error hover:underline disabled:opacity-40"
                             title="Delete record"
                           >
                             Remove
@@ -456,7 +671,6 @@ export default function CallsDashboard({
             </p>
 
             <form onSubmit={handleRecordCall} className="mt-5 space-y-4">
-              {/* Outcome Selection */}
               <div className="space-y-2">
                 <label className="text-xs font-semibold uppercase tracking-wider text-base-content/60">
                   Call Outcome <span className="text-error">*</span>
@@ -481,7 +695,6 @@ export default function CallsDashboard({
                 </div>
               </div>
 
-              {/* Amount Added (Required/Active for Success) */}
               {outcome === "success" && (
                 <div className="space-y-1.5">
                   <label
@@ -504,7 +717,6 @@ export default function CallsDashboard({
                 </div>
               )}
 
-              {/* Optional Note */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="call-note"
@@ -534,8 +746,12 @@ export default function CallsDashboard({
                 >
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary btn-sm px-5">
-                  Save Call
+                <button
+                  type="submit"
+                  disabled={savingCall}
+                  className="btn btn-primary btn-sm px-5"
+                >
+                  {savingCall ? "Saving..." : "Save Call"}
                 </button>
               </div>
             </form>

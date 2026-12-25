@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import type { User as SupabaseUser } from "@supabase/supabase-js";
 import {
   Bell,
   DockLeft,
-  Magento,
   Moon,
   Search,
   Sun,
@@ -13,8 +15,68 @@ import {
 } from "@boxicons/react";
 import Avatar from "./avatar";
 import { CompanyLogo, CompanyName } from "@/lib/constants";
+import { createClient } from "@/utils/supabase/client";
 
 const Navbar = () => {
+  const router = useRouter();
+  const [supabase] = useState(createClient);
+  const [user, setUser] = useState<SupabaseUser | null>(null);
+  const [loadingUser, setLoadingUser] = useState(true);
+  const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadUser = async () => {
+      const {
+        data: { user: currentUser },
+      } = await supabase.auth.getUser();
+      if (active) {
+        setUser(currentUser);
+        setLoadingUser(false);
+      }
+    };
+
+    loadUser();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (active) {
+        setUser(session?.user ?? null);
+        setLoadingUser(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [supabase]);
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setUser(null);
+      router.replace("/login");
+      router.refresh();
+    } catch (err) {
+      console.error("Error signing out:", err);
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const displayName =
+    user?.user_metadata?.full_name ||
+    user?.user_metadata?.name ||
+    user?.email?.split("@")[0] ||
+    (loadingUser ? "Loading..." : "Guest");
+
+  const displayEmail = user?.email || (loadingUser ? "" : "Not signed in");
+
   return (
     <div className="navbar bg-base-100/80 backdrop-blur-md sticky top-0 z-20 px-4 md:px-6 border-b border-base-200/80 justify-between">
       {/* Left Section: Mobile Drawer Toggle & Logo */}
@@ -91,9 +153,9 @@ const Navbar = () => {
             className="dropdown-content menu menu-sm z-[1] mt-2 p-2 shadow-lg bg-base-100 rounded-2xl w-52 border border-base-200"
           >
             <li className="px-3 py-2 border-b border-base-200 text-base-content">
-              <p className="font-bold text-xs p-0">Kelvin Acquah</p>
-              <p className="text-[11px] text-base-content/50 p-0 font-normal">
-                kelvin@shopeers.com
+              <p className="font-bold text-xs p-0 truncate">{displayName}</p>
+              <p className="text-[11px] text-base-content/50 p-0 font-normal truncate">
+                {displayEmail}
               </p>
             </li>
             <li className="mt-1">
@@ -109,10 +171,15 @@ const Navbar = () => {
               </a>
             </li>
             <li className="border-t border-base-200/80 mt-1 pt-1">
-              <a className="rounded-xl py-2 gap-2 text-xs text-error hover:bg-error/10">
+              <button
+                type="button"
+                onClick={handleSignOut}
+                disabled={signingOut || !user}
+                className="rounded-xl py-2 gap-2 text-xs text-error hover:bg-error/10 disabled:opacity-50"
+              >
                 <ArrowOutLeftSquareHalf className="size-4" />
-                Logout
-              </a>
+                {signingOut ? "Logging out..." : "Logout"}
+              </button>
             </li>
           </ul>
         </div>

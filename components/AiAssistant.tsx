@@ -8,6 +8,7 @@ import {
   Paperclip,
 } from "@boxicons/react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import { useRouter, useSearchParams } from "next/navigation";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 interface SalesPitchRow {
@@ -22,10 +23,13 @@ interface SalesPitchRow {
 
 interface AiAssistantProps {
   roomId?: string | null;
-  requireRoom?: boolean;
 }
 
-const AiAssistant = ({ roomId, requireRoom = false }: AiAssistantProps) => {
+const AiAssistant = ({ roomId: propRoomId }: AiAssistantProps) => {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const roomId = propRoomId ?? searchParams.get("room");
+
   const [prompt, setPrompt] = useState("");
   const [answer, setAnswer] = useState("");
   const [loading, setLoading] = useState(false);
@@ -125,11 +129,6 @@ const AiAssistant = ({ roomId, requireRoom = false }: AiAssistantProps) => {
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt || loading) return;
 
-    if (requireRoom && !roomId) {
-      setError("Select or create a call room before sending a prompt.");
-      return;
-    }
-
     const seq = ++submitSeqRef.current;
     cleanupSubscription(true);
 
@@ -153,12 +152,41 @@ const AiAssistant = ({ roomId, requireRoom = false }: AiAssistantProps) => {
         return;
       }
 
+      // Use the selected room, or auto-create a call_room if none is selected
+      let targetRoomId = roomId ?? null;
+      if (!targetRoomId) {
+        const roomTitle =
+          trimmedPrompt.length > 40
+            ? `${trimmedPrompt.slice(0, 40)}…`
+            : trimmedPrompt;
+
+        const { data: newRoom, error: roomError } = await supabase
+          .from("call_room")
+          .insert({
+            user_id: user.id,
+            title: roomTitle,
+          })
+          .select("id")
+          .single();
+
+        if (seq !== submitSeqRef.current) return;
+
+        if (roomError || !newRoom) {
+          setError(roomError?.message || "Could not create call room.");
+          setLoading(false);
+          return;
+        }
+
+        targetRoomId = newRoom.id;
+        router.replace(`/?room=${targetRoomId}`);
+      }
+
       const { data: insertedRow, error: insertError } = await supabase
         .from("sales_pitches")
         .insert({
           prompt: trimmedPrompt,
           user_id: user.id,
-          room_id: roomId ?? null,
+          room_id: targetRoomId,
           status: "pending",
         })
         .select("id, user_id, room_id, prompt, status, answer, error_message")
