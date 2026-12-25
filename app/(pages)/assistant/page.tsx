@@ -304,12 +304,20 @@ const AssistantChatContent = () => {
         router.replace(`/assistant?room=${targetRoomId}`);
       }
 
+      if (!targetRoomId) {
+        setError("Could not determine the call room.");
+        setLoading(false);
+        return;
+      }
+
+      const resolvedRoomId: string = targetRoomId;
+
       const { data: insertedRow, error: insertError } = await supabase
         .from("sales_pitches")
         .insert({
           prompt: trimmedPrompt,
           user_id: user.id,
-          room_id: targetRoomId,
+          room_id: resolvedRoomId,
           status: "pending",
         })
         .select(
@@ -340,7 +348,7 @@ const AssistantChatContent = () => {
         return;
       }
 
-      attachRoomRealtime(targetRoomId, pitch.id, nextSeq);
+      attachRoomRealtime(resolvedRoomId, pitch.id, nextSeq);
     } catch {
       if (seq !== loadSeqRef.current) return;
       setError("Network error. Please try again.");

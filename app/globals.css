@@ -1,8 +1,9 @@
 @import "tailwindcss";
 @plugin "daisyui" {
   themes:
-    cupcake --default,
-    synthwave --prefersdark;
+    emerald --default,
+    winter,
+    night --prefersdark;
 }
 
 body {
