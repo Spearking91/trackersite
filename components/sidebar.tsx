@@ -16,6 +16,7 @@ import {
 import Navbar from "./navbar";
 import { CompanyName, CompanyLogo } from "@/lib/constants";
 import { createClient } from "@/utils/supabase/client";
+import Image from "next/image";
 
 interface CallRoom {
   id: string;
@@ -127,20 +128,21 @@ const Sidebar = ({ children }: SidebarProps) => {
       </div>
 
       {/* Sidebar Container */}
-      <div className="drawer-side z-30">
+      <div className="drawer-side z-30 h-screen overflow-hidden">
         <label
           htmlFor="my-drawer-4"
           aria-label="close sidebar"
           className="drawer-overlay"
         />
 
-        <div className="flex min-h-full flex-col justify-between border-r border-base-200 bg-base-100 p-4 transition-all duration-300 is-drawer-close:w-20 is-drawer-open:w-64">
-          {/* Top Section: Brand & Navigation */}
-          <div className="space-y-6">
+        {/* Change min-h-full -> h-full and remove justify-between (flex-1 handles spacing) */}
+        <div className="flex h-full flex-col border-r border-base-200 bg-base-100 p-4 transition-all duration-300 is-drawer-close:w-20 is-drawer-open:w-64">
+          {/* 1. Fixed Top Section: Brand, Main Nav & New Chat */}
+          <div className="shrink-0 space-y-6">
             <div className="flex items-center justify-between px-2">
               <Link href="/" className="flex items-center gap-3">
                 <div className="rounded-xl bg-primary/10 text-primary">
-                  <CompanyLogo />
+                  <img src={CompanyLogo} alt="Logo" className="size-6" />
                 </div>
                 <span className="text-xl font-extrabold tracking-tight text-base-content is-drawer-close:hidden">
                   {CompanyName}
@@ -209,17 +211,21 @@ const Sidebar = ({ children }: SidebarProps) => {
               </li>
 
               <li className="pt-4 pb-1 is-drawer-close:hidden">
-                <span className="px-3 text-xs font-light tracking-wider text-base-content/40 ">
+                <span className="px-3 text-xs font-light tracking-wider text-base-content/40">
                   History
                 </span>
               </li>
+            </ul>
+          </div>
 
-              {/* List of call_room items */}
+          {/* 2. Scrollable Middle Section: History Only */}
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1 is-drawer-close:hidden">
+            <ul className="menu menu-sm w-full space-y-1 p-0">
               {rooms.map((room) => {
                 const isActive =
                   pathname === "/assistant" && activeRoomId === room.id;
                 return (
-                  <li key={room.id} className="is-drawer-close:hidden">
+                  <li key={room.id}>
                     <Link
                       href={`/assistant?room=${room.id}`}
                       className={`${
@@ -238,8 +244,8 @@ const Sidebar = ({ children }: SidebarProps) => {
             </ul>
           </div>
 
-          {/* Bottom Section: Settings & Support */}
-          <div className="space-y-4 border-t border-base-200/80 pt-4">
+          {/* 3. Fixed Bottom Section: Settings & Support */}
+          <div className="shrink-0 space-y-4 border-t border-base-200/80 pt-4">
             <ul className="menu menu-sm w-full space-y-1 p-0">
               {bottomTabs.map((item) => {
                 const isActive = pathname === item.href;

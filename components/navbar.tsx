@@ -16,6 +16,7 @@ import {
 import Avatar from "./avatar";
 import { CompanyLogo, CompanyName } from "@/lib/constants";
 import { createClient } from "@/utils/supabase/client";
+import Image from "next/image";
 
 const Navbar = () => {
   const router = useRouter();
@@ -93,7 +94,7 @@ const Navbar = () => {
         {/* Mobile Brand Logo */}
         <div className="flex items-center gap-2 lg:hidden">
           <div className="p-1 rounded-lg bg-primary/10 text-primary">
-            <CompanyLogo className="size-6" />
+            <img src={CompanyLogo} alt="Logo" className="size-6" />
           </div>
           <span className="font-extrabold text-base-content tracking-tight">
             {CompanyName}

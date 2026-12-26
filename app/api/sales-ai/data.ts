@@ -28,7 +28,15 @@ export const kpis = [
   },
   {
     title: "Close rate",
-    value: "0%",
+    value: "0",
+    Icon: Star,
+    color: "info" as const,
+    change: "+2.6 pts",
+    hint: "successes / calls",
+  },
+  {
+    title: "APE count",
+    value: "0",
     Icon: Star,
     color: "info" as const,
     change: "+2.6 pts",

@@ -1,12 +1,21 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ComponentType } from "react";
-import { Phone, CheckCircle, Wallet, Education, Recycle, Shield } from "@boxicons/react";
+import {
+  Phone,
+  CheckCircle,
+  Wallet,
+  Education,
+  Recycle,
+  Shield,
+  TrendingUp,
+} from "@boxicons/react";
 import Simplecard from "@/components/simplecard";
 import { createClient } from "@/utils/supabase/client";
 
 type OutcomeType = "success" | "unsuccessful" | "callback";
 type TabId = "education" | "policy" | "sum-assured" | "cross-selling";
+type PaymentFrequency = "monthly" | "quaterly" | "semi-annually" | "annually";
 
 interface CallRecord {
   id: string;
@@ -15,6 +24,8 @@ interface CallRecord {
   time: string;
   outcome: OutcomeType;
   amount: number;
+  frequency: PaymentFrequency | null;
+  ape: number;
   note?: string;
 }
 
@@ -38,6 +49,8 @@ interface CallDbRow {
   created_at: string;
   outcome: OutcomeType;
   amount: number | string | null;
+  frequency: string | null;
+  ape: number | string | null;
   note: string | null;
 }
 
@@ -55,6 +68,8 @@ const KPI_ICON_MAP: Record<string, ComponentType<{ className?: string }>> = {
   "Successful Calls": CheckCircle,
   "Call Backs": Phone,
   "Total Added": Wallet,
+  "APE Count": TrendingUp,
+  "APE count": TrendingUp,
 };
 
 const FallbackIcon = Phone;
@@ -84,6 +99,26 @@ const OUTCOME_STYLES: Record<
     badge: "bg-error/12 text-error border-error/20",
     btn: "btn-error",
   },
+};
+
+const normalizeFrequency = (
+  frequency?: string | null,
+): PaymentFrequency | null => {
+  const normalized = frequency?.trim().toLowerCase();
+  if (normalized === "monthly") return "monthly";
+  if (normalized === "quaterly") return "quaterly";
+  if (normalized === "semi-annually") return "semi-annually";
+  if (normalized === "annually") return "annually";
+  return null;
+};
+
+const getApeMultiplier = (frequency?: string | null): number => {
+  const normalized = normalizeFrequency(frequency);
+  if (normalized === "monthly") return 12;
+  if (normalized === "quaterly") return 4;
+  if (normalized === "semi-annually") return 2;
+  if (normalized === "annually") return 1;
+  return 0;
 };
 
 const formatCurrency = (value: number) =>
@@ -137,6 +172,7 @@ export default function CallsDashboard({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [outcome, setOutcome] = useState<OutcomeType>("success");
   const [amount, setAmount] = useState("");
+  const [frequency, setFrequency] = useState<PaymentFrequency>("monthly");
   const [note, setNote] = useState("");
   const [savingCall, setSavingCall] = useState(false);
 
@@ -158,19 +194,21 @@ export default function CallsDashboard({
           throw new Error("Please sign in before loading session data.");
         }
 
-        const [{ data: sessionData, error: sessionErr }, { data: callsData, error: callsErr }] =
-          await Promise.all([
-            supabase
-              .from("sessions")
-              .select("*")
-              .eq("session_date", today)
-              .maybeSingle(),
-            supabase
-              .from("calls")
-              .select("*")
-              .eq("date", today)
-              .order("created_at", { ascending: false }),
-          ]);
+        const [
+          { data: sessionData, error: sessionErr },
+          { data: callsData, error: callsErr },
+        ] = await Promise.all([
+          supabase
+            .from("sessions")
+            .select("*")
+            .eq("session_date", today)
+            .maybeSingle(),
+          supabase
+            .from("calls")
+            .select("*")
+            .eq("date", today)
+            .order("created_at", { ascending: false }),
+        ]);
 
         if (sessionErr) throw sessionErr;
         if (callsErr) throw callsErr;
@@ -180,15 +218,19 @@ export default function CallsDashboard({
         }
 
         if (callsData) {
-          const mapped: CallRecord[] = (callsData as CallDbRow[]).map((row) => ({
-            id: String(row.id),
-            dbId: row.id,
-            tabId: (row.tab_id as TabId) ?? "policy",
-            time: formatTime(new Date(row.created_at)),
-            outcome: row.outcome as OutcomeType,
-            amount: Number(row.amount ?? 0),
-            note: row.note ?? undefined,
-          }));
+          const mapped: CallRecord[] = (callsData as CallDbRow[]).map(
+            (row) => ({
+              id: String(row.id),
+              dbId: row.id,
+              tabId: (row.tab_id as TabId) ?? "policy",
+              time: formatTime(new Date(row.created_at)),
+              outcome: row.outcome,
+              amount: Number(row.amount ?? 0),
+              frequency: normalizeFrequency(row.frequency),
+              ape: Number(row.ape ?? 0),
+              note: row.note ?? undefined,
+            }),
+          );
           setRecords(mapped);
         }
       } catch (err: unknown) {
@@ -285,9 +327,10 @@ export default function CallsDashboard({
         acc.total += 1;
         acc[r.outcome] += 1;
         acc.amount += r.amount;
+        acc.ape += r.amount * getApeMultiplier(r.frequency);
         return acc;
       },
-      { total: 0, success: 0, callback: 0, unsuccessful: 0, amount: 0 },
+      { total: 0, success: 0, callback: 0, unsuccessful: 0, amount: 0, ape: 0 },
     );
   }, [tabRecords]);
 
@@ -298,32 +341,66 @@ export default function CallsDashboard({
         if (r.outcome === "success") acc.successCalls += 1;
         if (r.outcome === "callback") acc.callbacks += 1;
         acc.totalAmount += r.amount;
+        acc.apeCount += r.amount * getApeMultiplier(r.frequency);
         return acc;
       },
-      { totalCalls: 0, successCalls: 0, callbacks: 0, totalAmount: 0 },
+      {
+        totalCalls: 0,
+        successCalls: 0,
+        callbacks: 0,
+        totalAmount: 0,
+        apeCount: 0,
+      },
     );
   }, [records]);
 
   const liveKpis = useMemo(() => {
-    if (!initialKpis.length) return [];
-    const dynamicValues = [
-      String(overallTotals.totalCalls),
-      String(overallTotals.successCalls),
-      String(overallTotals.callbacks),
-      formatCurrency(overallTotals.totalAmount),
-    ];
+    const apeCard = {
+      title: "APE Count",
+      value: formatCurrency(overallTotals.apeCount),
+      color: "primary" as const,
+      hint: "Monthly × 12 + Annual × 1",
+      Icon: TrendingUp,
+    };
 
-    return initialKpis.map((kpi, idx) => ({
-      ...kpi,
-      Icon: KPI_ICON_MAP[kpi.title] ?? FallbackIcon,
-      value: dynamicValues[idx] ?? kpi.value,
-    }));
+    if (!initialKpis.length) return [apeCard];
+
+    let hasApeCard = false;
+    const mapped = initialKpis.map((kpi) => {
+      const normalizedTitle = kpi.title.toLowerCase();
+      let value = kpi.value;
+
+      if (normalizedTitle === "total calls") {
+        value = String(overallTotals.totalCalls);
+      } else if (
+        normalizedTitle === "successful calls" ||
+        normalizedTitle === "successes"
+      ) {
+        value = String(overallTotals.successCalls);
+      } else if (normalizedTitle === "call backs") {
+        value = String(overallTotals.callbacks);
+      } else if (normalizedTitle === "close rate") {
+        value = formatCurrency(overallTotals.totalAmount);
+      } else if (normalizedTitle === "ape count") {
+        hasApeCard = true;
+        value = formatCurrency(overallTotals.apeCount);
+      }
+
+      return {
+        ...kpi,
+        Icon: KPI_ICON_MAP[kpi.title] ?? FallbackIcon,
+        value,
+      };
+    });
+
+    return hasApeCard ? mapped : [...mapped, apeCard];
   }, [initialKpis, overallTotals]);
 
   const handleOpenAddModal = () => {
     if (!isClockedIn) return;
     setOutcome("success");
     setAmount("");
+    setFrequency("monthly");
     setNote("");
     setIsModalOpen(true);
   };
@@ -334,8 +411,11 @@ export default function CallsDashboard({
 
     setSavingCall(true);
     setErrorMsg(null);
-    const numericAmount =
-      outcome === "success" ? Math.max(0, parseFloat(amount) || 0) : 0;
+    const isSuccess = outcome === "success";
+    const numericAmount = isSuccess ? Math.max(0, parseFloat(amount) || 0) : 0;
+    const savedFrequency: PaymentFrequency | null = isSuccess
+      ? frequency
+      : null;
 
     try {
       const {
@@ -354,6 +434,7 @@ export default function CallsDashboard({
           outcome,
           tab_id: activeTab,
           amount: numericAmount,
+          frequency: savedFrequency,
           note: note.trim() || null,
           session_id: session?.id ?? null,
         })
@@ -369,6 +450,8 @@ export default function CallsDashboard({
         time: formatTime(new Date(data.created_at)),
         outcome,
         amount: numericAmount,
+        frequency: normalizeFrequency(data.frequency) ?? savedFrequency,
+        ape: numericAmount,
         note: note.trim() || undefined,
       };
 
@@ -503,7 +586,7 @@ export default function CallsDashboard({
       )}
 
       {/* Top KPI Grid */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {liveKpis.map((kpi) => (
           <Simplecard key={kpi.title} {...kpi} />
         ))}
@@ -573,6 +656,10 @@ export default function CallsDashboard({
                   · Revenue:{" "}
                   <span className="font-semibold text-success">
                     {formatCurrency(tabStats.amount)}
+                  </span>{" "}
+                  · APE:{" "}
+                  <span className="font-semibold text-primary">
+                    {formatCurrency(tabStats.ape)}
                   </span>
                 </p>
               </div>
@@ -620,7 +707,10 @@ export default function CallsDashboard({
                 [
                   { key: "all", label: `All (${tabStats.total})` },
                   { key: "success", label: `Success (${tabStats.success})` },
-                  { key: "callback", label: `Call Back (${tabStats.callback})` },
+                  {
+                    key: "callback",
+                    label: `Call Back (${tabStats.callback})`,
+                  },
                   {
                     key: "unsuccessful",
                     label: `Unsuccessful (${tabStats.unsuccessful})`,
@@ -650,6 +740,8 @@ export default function CallsDashboard({
                   <th>Time</th>
                   <th>Outcome</th>
                   <th>Amount Added</th>
+                  <th>Frequency</th>
+                  <th>APE</th>
                   <th>Notes</th>
                   <th className="w-16 text-right">Action</th>
                 </tr>
@@ -658,7 +750,7 @@ export default function CallsDashboard({
                 {filteredRecords.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={5}
+                      colSpan={6}
                       className="py-10 text-center text-sm text-base-content/50"
                     >
                       No calls recorded yet for{" "}
@@ -701,6 +793,18 @@ export default function CallsDashboard({
                           {record.amount > 0 ? (
                             <span className="text-success">
                               {formatCurrency(record.amount)}
+                            </span>
+                          ) : (
+                            <span className="text-base-content/35">—</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap text-xs capitalize text-base-content/70">
+                          {record.frequency ?? "—"}
+                        </td>
+                        <td className="whitespace-nowrap font-semibold tabular-nums">
+                          {record.amount > 0 ? (
+                            <span className="text-success">
+                              {formatCurrency(record.ape)}
                             </span>
                           ) : (
                             <span className="text-base-content/35">—</span>
@@ -767,24 +871,48 @@ export default function CallsDashboard({
               </div>
 
               {outcome === "success" && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="call-amount"
-                    className="text-xs font-semibold uppercase tracking-wider text-base-content/60"
-                  >
-                    Amount Added (GHS)
-                  </label>
-                  <input
-                    id="call-amount"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="input input-bordered w-full tabular-nums"
-                    autoFocus
-                  />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="call-amount"
+                      className="text-xs font-semibold uppercase tracking-wider text-base-content/60"
+                    >
+                      Amount Added (GHS)
+                    </label>
+                    <input
+                      id="call-amount"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={amount}
+                      onChange={(e) => setAmount(e.target.value)}
+                      className="input input-bordered w-full tabular-nums"
+                      autoFocus
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="call-frequency"
+                      className="text-xs font-semibold uppercase tracking-wider text-base-content/60"
+                    >
+                      Frequency
+                    </label>
+                    <select
+                      id="call-frequency"
+                      value={frequency}
+                      onChange={(e) =>
+                        setFrequency(e.target.value as PaymentFrequency)
+                      }
+                      className="select select-bordered w-full"
+                    >
+                      <option value="monthly">Monthly</option>
+                      <option value="quaterly">Quaterly</option>
+                      <option value="semi-annually">Semi-Annually</option>
+                      <option value="annually">Annually</option>
+                    </select>
+                  </div>
                 </div>
               )}
 

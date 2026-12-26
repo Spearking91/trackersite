@@ -16,7 +16,9 @@ import LinegraphProduct from "@/components/linegraphproduct";
 import AiAssistant from "@/components/AiAssistant";
 import { kpis as fallbackKpis } from "../api/sales-ai/data";
 import { createClient } from "@/utils/supabase/client";
+import Link from "next/link";
 
+type PaymentFrequency = "monthly" | "annually";
 type OutcomeDb = "success" | "callback" | "unsuccessful";
 type TabIdDb = "education" | "policy" | "sum-assured" | "cross-selling";
 
@@ -26,6 +28,7 @@ interface CallRow {
   date: string;
   outcome: OutcomeDb;
   tab_id?: TabIdDb | null;
+  frequency?: PaymentFrequency | string | null;
   amount?: number | string | null;
   note?: string | null;
   session_id?: number | null;
@@ -196,6 +199,18 @@ export default function Dashboard() {
       0,
     );
 
+    const getApeMultiplier = (frequency?: string | null) => {
+      const normalized = frequency?.trim().toLowerCase();
+      if (normalized === "annually" || normalized === "annual") return 1;
+      if (normalized === "monthly") return 12;
+      return 0; // or 1 if you want untagged rows to default to annual
+    };
+
+    const apeTotal = calls.reduce((sum, c) => {
+      const amount = Number(c.amount) || 0;
+      return sum + amount * getApeMultiplier(c.frequency);
+    }, 0);
+
     // Group APE by date for LinegraphProduct
     const byDate = new Map<string, number>();
     for (const c of calls) {
@@ -281,6 +296,8 @@ export default function Dashboard() {
         return { ...kpi, value: String(callbackCalls.length) };
       if (kpi.title === "Close rate")
         return { ...kpi, value: formatCompactGhs(totalAmount) };
+      if (kpi.title === "APE count")
+        return { ...kpi, value: formatCompactGhs(apeTotal) };
       return kpi;
     });
 
@@ -342,13 +359,14 @@ export default function Dashboard() {
               <Plus className="size-3.5" />
               Add widget
             </button>
-            <button
+            <Link
+              href={"/api/export"}
               type="button"
               className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-medium text-primary-content"
             >
               <ArrowDownLeftStrokeSquare className="size-3.5" />
               Export
-            </button>
+            </Link>
           </div>
         </header>
 
@@ -431,7 +449,7 @@ export default function Dashboard() {
                       <th className="pb-3 font-medium">Notes</th>
                       <th className="pb-3 font-medium">Product</th>
                       <th className="pb-3 font-medium">Outcome</th>
-                      <th className="pb-3 font-medium">APE</th>
+                      <th className="pb-3 font-medium">Amount</th>
                       <th className="pb-3 font-medium">Session</th>
                     </tr>
                   </thead>
