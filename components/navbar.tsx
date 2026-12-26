@@ -133,10 +133,10 @@ const Navbar = () => {
         </label>
 
         {/* Notification Button with Dot Indicator */}
-        <button className="btn btn-ghost btn-circle btn-sm relative text-base-content/70 hover:text-base-content">
+        {/* <button className="btn btn-ghost btn-circle btn-sm relative text-base-content/70 hover:text-base-content">
           <Bell className="size-5" />
           <span className="absolute top-1.5 right-1.5 size-2 bg-primary rounded-full ring-2 ring-base-100" />
-        </button>
+        </button> */}
 
         {/* User Profile Dropdown */}
         <div className="dropdown dropdown-end ml-1">

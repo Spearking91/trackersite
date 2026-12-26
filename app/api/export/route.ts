@@ -1,6 +1,6 @@
 // app/api/export/route.ts
 import ExcelJS from "exceljs";
-import { NextResponse } from "next/server";
+import { NextResponse, NextRequest } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 
 const COLUMNS = [
@@ -23,12 +23,80 @@ function formatReportDate(dateValue: string | Date): string {
   return `${weekday}, ${day} ${month} ,${year} report`;
 }
 
-export async function GET() {
+function getDateRange(range: string | null, customMonth: string | null) {
+  const now = new Date();
+
+  const startOfDay = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+  const endOfDay = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+
+  if (range === "today") {
+    return {
+      start: startOfDay(now),
+      end: endOfDay(now),
+      label: "today",
+    };
+  }
+
+  if (range === "week") {
+    // Walk back 5 working days (Mon–Fri)
+    const cursor = new Date(now);
+    let workingDaysLeft = 5;
+    while (workingDaysLeft > 0) {
+      cursor.setDate(cursor.getDate() - 1);
+      const day = cursor.getDay();
+      if (day !== 0 && day !== 6) {
+        workingDaysLeft -= 1;
+      }
+    }
+    return {
+      start: startOfDay(cursor),
+      end: endOfDay(now),
+      label: "5-working-days",
+    };
+  }
+
+  if (range === "custom" && customMonth && /^\d{4}-\d{2}$/.test(customMonth)) {
+    const [yearStr, monthStr] = customMonth.split("-");
+    const year = Number(yearStr);
+    const monthIndex = Number(monthStr) - 1;
+    const start = new Date(year, monthIndex, 1, 0, 0, 0, 0);
+    const end = new Date(year, monthIndex + 1, 0, 23, 59, 59, 999);
+    return { start, end, label: customMonth };
+  }
+
+  // Default: current month ('month')
+  const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+  const end = new Date(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    0,
+    23,
+    59,
+    59,
+    999,
+  );
+  return {
+    start,
+    end,
+    label: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
+  };
+}
+
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = request.nextUrl;
+    const range = searchParams.get("range");
+    const month = searchParams.get("month");
+    const { start, end, label } = getDateRange(range, month);
+
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("calls")
       .select("created_at, outcome, amount, note, frequency, ape")
+      .gte("created_at", start.toISOString())
+      .lte("created_at", end.toISOString())
       .order("created_at", { ascending: true });
 
     if (error || !data) {

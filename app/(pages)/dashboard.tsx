@@ -1,13 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import {
-  Calendar,
-  ChevronDown,
-  Plus,
-  TrendingUp,
-  ArrowDownLeftStrokeSquare,
-} from "@boxicons/react";
+import { Calendar, ChevronDown, TrendingUp } from "@boxicons/react";
+import Link from "next/link";
 
 import Simplecard from "@/components/simplecard";
 import BarchartDays from "@/components/barchart";
@@ -16,7 +11,7 @@ import LinegraphProduct from "@/components/linegraphproduct";
 import AiAssistant from "@/components/AiAssistant";
 import { kpis as fallbackKpis } from "../api/sales-ai/data";
 import { createClient } from "@/utils/supabase/client";
-import Link from "next/link";
+import { ExportMenu } from "@/components/ExportMenu";
 
 type PaymentFrequency = "monthly" | "annually";
 type OutcomeDb = "success" | "callback" | "unsuccessful";
@@ -32,6 +27,13 @@ interface CallRow {
   amount?: number | string | null;
   note?: string | null;
   session_id?: number | null;
+}
+
+interface UserSettings {
+  daily_target: number;
+  weekly_target: number;
+  monthly_target: number;
+  yearly_target: number;
 }
 
 interface SessionRow {
@@ -110,6 +112,13 @@ export default function Dashboard() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [daysWindow, setDaysWindow] = useState<30 | 7 | 90>(30);
 
+  const [settings, setSettings] = useState<UserSettings>({
+    daily_target: 0,
+    weekly_target: 0,
+    monthly_target: 0,
+    yearly_target: 0,
+  });
+
   useEffect(() => {
     let active = true;
 
@@ -134,6 +143,7 @@ export default function Dashboard() {
         const [
           { data: callsData, error: callsError },
           { data: sessionsData, error: sessionsError },
+          { data: settingsData, error: settingsError },
         ] = await Promise.all([
           supabase
             .from("calls")
@@ -145,14 +155,30 @@ export default function Dashboard() {
             .select("*")
             .gte("session_date", sinceDate)
             .order("session_date", { ascending: false }),
+          supabase
+            .from("settings")
+            .select(
+              "daily_target, weekly_target, monthly_target, yearly_target",
+            )
+            .eq("user_id", user.id)
+            .maybeSingle(),
         ]);
 
         if (callsError) throw callsError;
         if (sessionsError) throw sessionsError;
+        if (settingsError) throw settingsError;
 
         if (!active) return;
         setCalls((callsData ?? []) as CallRow[]);
         setSessions((sessionsData ?? []) as SessionRow[]);
+        if (settingsData) {
+          setSettings({
+            daily_target: Number(settingsData.daily_target) || 0,
+            weekly_target: Number(settingsData.weekly_target) || 0,
+            monthly_target: Number(settingsData.monthly_target) || 0,
+            yearly_target: Number(settingsData.yearly_target) || 0,
+          });
+        }
       } catch (err: unknown) {
         if (!active) return;
         setErrorMsg(
@@ -167,9 +193,8 @@ export default function Dashboard() {
 
     loadDashboardData();
 
-    // Optional: live updates when CallsDashboard inserts/deletes rows
     const channel = supabase
-      .channel("dashboard-calls-sessions")
+      .channel(`dashboard-calls-sessions-${daysWindow}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "calls" },
@@ -178,6 +203,11 @@ export default function Dashboard() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "sessions" },
+        () => loadDashboardData(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "settings" },
         () => loadDashboardData(),
       )
       .subscribe();
@@ -203,7 +233,7 @@ export default function Dashboard() {
       const normalized = frequency?.trim().toLowerCase();
       if (normalized === "annually" || normalized === "annual") return 1;
       if (normalized === "monthly") return 12;
-      return 0; // or 1 if you want untagged rows to default to annual
+      return 0;
     };
 
     const apeTotal = calls.reduce((sum, c) => {
@@ -211,7 +241,6 @@ export default function Dashboard() {
       return sum + amount * getApeMultiplier(c.frequency);
     }, 0);
 
-    // Group APE by date for LinegraphProduct
     const byDate = new Map<string, number>();
     for (const c of calls) {
       const prev = byDate.get(c.date) ?? 0;
@@ -223,13 +252,12 @@ export default function Dashboard() {
       const previous =
         idx > 0 ? (byDate.get(sortedDates[idx - 1]) ?? 0) : current * 0.8;
       return {
-        date: date.slice(5), // MM-DD
+        date: date.slice(5),
         current,
         previous,
       };
     });
 
-    // Busiest day of week from calls.date
     const dayCounts = [0, 0, 0, 0, 0, 0, 0];
     for (const c of calls) {
       const d = new Date(`${c.date}T00:00:00`);
@@ -245,33 +273,15 @@ export default function Dashboard() {
       highlight: maxDayVal > 0 && idx === busiestIdx,
     }));
 
-    // Pipeline mix percentages from outcomes
     const pct = (n: number) =>
       totalCalls > 0 ? Math.round((n / totalCalls) * 100) : 0;
     const segments = [
-      {
-        name: "Callbacks",
-        share: pct(callbackCalls.length),
-        tone: "bg-info",
-      },
-      {
-        name: "Closed won",
-        share: pct(successCalls.length),
-        tone: "bg-success",
-      },
-      {
-        name: "No answer",
-        share: pct(unsuccessfulCalls.length),
-        tone: "bg-base-300",
-      },
-      {
-        name: "Sessions",
-        share: Math.min(100, sessions.length * 10),
-        tone: "bg-primary",
-      },
+      { name: "Callbacks", share: pct(callbackCalls.length), tone: "bg-info" },
+      { name: "Closed won", share: pct(successCalls.length), tone: "bg-success" },
+      { name: "No answer", share: pct(unsuccessfulCalls.length), tone: "bg-base-300" },
+      { name: "Sessions", share: Math.min(100, sessions.length * 10), tone: "bg-primary" },
     ];
 
-    // Close rate gauge (completed sessions ratio or success/total calls)
     const closeRate =
       totalCalls > 0 ? Math.round((successCalls.length / totalCalls) * 100) : 0;
     const gaugeData = [
@@ -288,23 +298,62 @@ export default function Dashboard() {
     ).length;
 
     const kpis = fallbackKpis.map((kpi) => {
-      if (kpi.title === "Total Calls")
-        return { ...kpi, value: String(totalCalls) };
-      if (kpi.title === "Successes")
-        return { ...kpi, value: String(successCalls.length) };
-      if (kpi.title === "Call Backs")
-        return { ...kpi, value: String(callbackCalls.length) };
-      if (kpi.title === "Close rate")
-        return { ...kpi, value: formatCompactGhs(totalAmount) };
-      if (kpi.title === "APE count")
-        return { ...kpi, value: formatCompactGhs(apeTotal) };
+      if (kpi.title === "Total Calls") return { ...kpi, value: String(totalCalls) };
+      if (kpi.title === "Successes") return { ...kpi, value: String(successCalls.length) };
+      if (kpi.title === "Call Backs") return { ...kpi, value: String(callbackCalls.length) };
+      if (kpi.title === "Close rate") return { ...kpi, value: formatCompactGhs(totalAmount) };
+      if (kpi.title === "APE count") return { ...kpi, value: formatCompactGhs(apeTotal) };
       return kpi;
     });
+
+    const toLocalDateKey = (date: Date) => {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    };
+
+    const getFiveWorkingDaysAgoKey = (now: Date) => {
+      const cursor = new Date(now);
+      let remaining = 5;
+      while (remaining > 0) {
+        cursor.setDate(cursor.getDate() - 1);
+        const day = cursor.getDay();
+        if (day !== 0 && day !== 6) remaining -= 1;
+      }
+      return toLocalDateKey(cursor);
+    };
+
+    const now = new Date();
+    const todayKey = toLocalDateKey(now);
+    const weekStartKey = getFiveWorkingDaysAgoKey(now);
+    const monthPrefix = todayKey.slice(0, 7);
+    const yearPrefix = todayKey.slice(0, 4);
+
+    const callApe = (c: CallRow) =>
+      (Number(c.amount) || 0) * getApeMultiplier(c.frequency);
+
+    const apeByPeriod = {
+      daily: calls
+        .filter((c) => c.date === todayKey)
+        .reduce((sum, c) => sum + callApe(c), 0),
+      weekly: calls
+        .filter((c) => c.date >= weekStartKey && c.date <= todayKey)
+        .reduce((sum, c) => sum + callApe(c), 0),
+      monthly: calls
+        .filter((c) => c.date?.startsWith(monthPrefix))
+        .reduce((sum, c) => sum + callApe(c), 0),
+      yearly: calls
+        .filter((c) => c.date?.startsWith(yearPrefix))
+        .reduce((sum, c) => sum + callApe(c), 0),
+    };
 
     return {
       totalCalls,
       totalAmount,
       completedSessions,
+      apeTotal,
+      apeByPeriod,
       sessionCount: sessions.length,
       busiestDay: maxDayVal > 0 ? DAY_NAMES[busiestIdx] : "—",
       maxDayVal,
@@ -352,21 +401,13 @@ export default function Dashboard() {
               Switch window
               <ChevronDown className="size-3.5 opacity-50" />
             </button>
-            <button
-              type="button"
+            <Link
+              href="/settings"
               className="inline-flex items-center gap-1.5 rounded-full border border-base-300/70 bg-base-100 px-3 py-2 text-xs"
             >
-              <Plus className="size-3.5" />
-              Add widget
-            </button>
-            <Link
-              href={"/api/export"}
-              type="button"
-              className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-medium text-primary-content"
-            >
-              <ArrowDownLeftStrokeSquare className="size-3.5" />
-              Export
+              Settings
             </Link>
+            <ExportMenu />
           </div>
         </header>
 
@@ -426,9 +467,7 @@ export default function Dashboard() {
                   {metrics.segments.map((segment) => (
                     <li key={segment.name} className="text-xs">
                       <span className="flex items-center gap-1.5 text-base-content/50">
-                        <span
-                          className={`size-2 rounded-full ${segment.tone}`}
-                        />
+                        <span className={`size-2 rounded-full ${segment.tone}`} />
                         {segment.name}
                       </span>
                       <span className="mt-0.5 block font-semibold tabular-nums">
@@ -472,12 +511,8 @@ export default function Dashboard() {
                           <td className="py-3 font-mono text-xs text-base-content/45">
                             CL-{call.id}
                           </td>
-                          <td className="py-3 font-medium">
-                            {call.note || "—"}
-                          </td>
-                          <td className="py-3 text-base-content/70">
-                            {product}
-                          </td>
+                          <td className="py-3 font-medium">{call.note || "—"}</td>
+                          <td className="py-3 text-base-content/70">{product}</td>
                           <td className="py-3">
                             <span
                               className={`rounded-full px-2 py-0.5 text-xs font-semibold ${badge.tone}`}
@@ -489,9 +524,7 @@ export default function Dashboard() {
                             {amount > 0 ? formatGhs(amount) : "—"}
                           </td>
                           <td className="py-3 font-mono text-xs text-base-content/60">
-                            {call.session_id
-                              ? `#${call.session_id}`
-                              : call.date}
+                            {call.session_id ? `#${call.session_id}` : call.date}
                           </td>
                         </tr>
                       );
@@ -523,8 +556,17 @@ export default function Dashboard() {
               <BarchartDays barData={metrics.barData} />
             </Panel>
 
-            <Panel title="Close rate" action={`${daysWindow} days`}>
-              <Gaugechart gaugeData={metrics.gaugeData} />
+            <Panel title="APE target progress" action="Targets">
+              <Gaugechart
+                actualByPeriod={metrics.apeByPeriod}
+                targetsByPeriod={{
+                  daily: settings.daily_target,
+                  weekly: settings.weekly_target,
+                  monthly: settings.monthly_target,
+                  yearly: settings.yearly_target,
+                }}
+                defaultPeriod="monthly"
+              />
             </Panel>
 
             <AiAssistant />

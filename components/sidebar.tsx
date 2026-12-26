@@ -113,7 +113,7 @@ const Sidebar = ({ children }: SidebarProps) => {
   ];
 
   const bottomTabs = [
-    { Icon: Cog, label: "Settings", href: "/sudosu/profile" },
+    { Icon: Cog, label: "Settings", href: "/settings" },
     { Icon: HelpCircle, label: "Help & Support", href: "/support" },
   ];
 
