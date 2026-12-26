@@ -114,7 +114,11 @@ const Sidebar = ({ children }: SidebarProps) => {
 
   const bottomTabs = [
     { Icon: Cog, label: "Settings", href: "/settings" },
-    { Icon: HelpCircle, label: "Help & Support", href: "/support" },
+    {
+      Icon: HelpCircle,
+      label: "Help & Support",
+      href: "https://kelvin-acquah-portfolio.vercel.app/contact",
+    },
   ];
 
   return (
