@@ -17,6 +17,7 @@ import Avatar from "./avatar";
 import { CompanyLogo, CompanyName } from "@/lib/constants";
 import { createClient } from "@/utils/supabase/client";
 import Image from "next/image";
+import Link from "next/link";
 
 const Navbar = () => {
   const router = useRouter();
@@ -92,14 +93,14 @@ const Navbar = () => {
         </label>
 
         {/* Mobile Brand Logo */}
-        <div className="flex items-center gap-2 lg:hidden">
+        <Link href={"/"} className="flex items-center gap-2 lg:hidden">
           <div className="p-1 rounded-lg bg-primary/10 text-primary">
             <img src={CompanyLogo} alt="Logo" className="size-6" />
           </div>
           <span className="font-extrabold text-base-content tracking-tight">
             {CompanyName}
           </span>
-        </div>
+        </Link>
       </div>
 
       {/* Center Section: Search Bar with Cmd+K Badge */}
@@ -159,14 +160,12 @@ const Navbar = () => {
                 {displayEmail}
               </p>
             </li>
-            <li className="mt-1">
-              <a className="rounded-xl py-2 gap-2 text-xs text-base-content/70">
-                <User className="size-4 text-base-content/70" />
-                Profile
-              </a>
-            </li>
+
             <li>
-              <a className="rounded-xl py-2 gap-2 text-xs text-base-content/70">
+              <a
+                href="/settings"
+                className="rounded-xl py-2 gap-2 text-xs text-base-content/70"
+              >
                 <Cog className="size-4 text-base-content/70" />
                 Settings
               </a>
