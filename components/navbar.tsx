@@ -25,6 +25,24 @@ const Navbar = () => {
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
+  // Inside Navbar component:
+  const [isDark, setIsDark] = useState(false);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("theme");
+    const initialTheme =
+      saved || document.documentElement.getAttribute("data-theme") || "light"; // change to your default light theme name
+    const dark = initialTheme === "night";
+    setIsDark(dark);
+    document.documentElement.setAttribute("data-theme", initialTheme);
+  }, []);
+
+  const toggleTheme = (checked: boolean) => {
+    const nextTheme = checked ? "night" : "light"; // match your tailwind/daisyui theme names
+    setIsDark(checked);
+    document.documentElement.setAttribute("data-theme", nextTheme);
+    localStorage.setItem("theme", nextTheme);
+  };
 
   useEffect(() => {
     let active = true;
@@ -125,8 +143,15 @@ const Navbar = () => {
       {/* Right Section: Theme Swap, Notifications & User Profile */}
       <div className="navbar-end w-auto lg:w-1/4 gap-1 sm:gap-2">
         {/* Theme Controller (Sun / Moon) */}
+        {/* Theme Controller (Sun / Moon) */}
         <label className="swap swap-rotate btn btn-ghost btn-circle btn-sm text-base-content/70 hover:text-base-content">
-          <input type="checkbox" className="theme-controller" value="night" />
+          <input
+            type="checkbox"
+            className="theme-controller"
+            value="night"
+            checked={isDark}
+            onChange={(e) => toggleTheme(e.target.checked)}
+          />
           {/* Sun icon for light mode */}
           <Sun className="swap-off size-5" />
           {/* Moon icon for dark mode */}
